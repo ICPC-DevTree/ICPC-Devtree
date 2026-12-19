@@ -1,0 +1,8 @@
+# Keeps the Memgraph container (the Roadmap graph) running when docker-compose.external-db.yml is used.
+# List this file AFTER docker-compose.external-db.yml in COMPOSE_FILE.
+services:
+  memgraph:
+    profiles: !reset []
+  api:
+    environment:
+      Memgraph__Uri: ${MEMGRAPH_URI:-bolt://memgraph:7687}

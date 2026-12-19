@@ -1,0 +1,7 @@
+# Loaded automatically by `docker compose up` for local development.
+# For production use: docker compose -f docker-compose.yml up -d
+services:
+  api:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"

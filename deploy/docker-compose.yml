@@ -1,0 +1,206 @@
+name: icpc-devtree
+
+x-mssql-image: &mssql-image ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}
+
+services:
+  mssql:
+    image: *mssql-image
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Express
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set in .env}
+    volumes:
+      - mssql-data:/var/opt/mssql
+      - ./backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b -Q 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    depends_on:
+      backup-perms:
+        condition: service_completed_successfully
+    networks: [backend]
+    restart: unless-stopped
+
+  # SQL Server runs as uid 10001 and must be able to write the backup folder.
+  backup-perms:
+    image: *mssql-image
+    user: root
+    entrypoint: ["chown", "-R", "10001:0", "/backups"]
+    volumes:
+      - ./backups:/backups
+    network_mode: none
+
+  db-init:
+    image: *mssql-image
+    entrypoint: ["/bin/bash", "/init/init.sh"]
+    environment:
+      SQLCMDPASSWORD: ${MSSQL_SA_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set in .env}
+      BACKUP_DB_PASSWORD: ${BACKUP_DB_PASSWORD:?set in .env}
+    volumes:
+      - ./mssql:/init:ro
+    depends_on:
+      mssql:
+        condition: service_healthy
+    networks: [backend]
+
+  api:
+    build: ../api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: "Server=mssql;Database=DevTree;User Id=devtree_app;Password=${APP_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      App__PublicUrl: ${PUBLIC_URL:-http://localhost:8080}
+      Auth__AdminEmail: ${ADMIN_EMAIL:-}
+      ForwardedHeaders__Enabled: "true"
+      DataProtection__Path: /keys
+      Smtp__Host: ${SMTP_HOST:-}
+      Smtp__Port: ${SMTP_PORT:-587}
+      Smtp__User: ${SMTP_USER:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__From: ${SMTP_FROM:-}
+      MojoAuth__Enabled: ${MOJOAUTH_ENABLED:-false}
+      MojoAuth__ApiKey: ${MOJOAUTH_API_KEY:-}
+      MojoAuth__ApiSecret: ${MOJOAUTH_API_SECRET:-}
+      Llm__Provider: ${LLM_PROVIDER:-abliterator}
+      Llm__DailyLimitPerUser: ${LLM_DAILY_LIMIT_PER_USER:-20}
+      Abliterator__BaseUrl: ${ABLITERATOR_BASE_URL:-}
+      Abliterator__ApiKey: ${ABLITERATOR_API_KEY:-}
+      Abliterator__Model: ${ABLITERATOR_MODEL:-deepseek-v4.1-flash-abliterated}
+      SerpApi__ApiKey: ${SERPAPI_KEY:-}
+      Memgraph__Uri: ${MEMGRAPH_URI:-}
+      Memgraph__User: ${MEMGRAPH_APP_USER:-}
+      Memgraph__Password: ${MEMGRAPH_APP_PASSWORD:-}
+      Gemini__ApiKey: ${GEMINI_API_KEY:-}
+      Gemini__Model: ${GEMINI_MODEL:-gemini-flash-latest}
+      Groq__ApiKey: ${GROQ_API_KEY:-}
+      Groq__Model: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      Telegram__Enabled: ${TELEGRAM_ENABLED:-false}
+      Telegram__BotToken: ${TELEGRAM_BOT_TOKEN:-}
+      Telegram__BotUsername: ${TELEGRAM_BOT_USERNAME:-}
+      Telegram__WebhookSecret: ${TELEGRAM_WEBHOOK_SECRET:-}
+      Telegram__DailyHourUtc: ${TELEGRAM_DAILY_HOUR_UTC:-6}
+    volumes:
+      - api-keys:/keys
+    healthcheck:
+      # The aspnet image has no curl; bash's /dev/tcp (run with bash explicitly: sh/dash has no /dev/tcp) is enough to ask /health/ready.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    
+    networks: [backend, frontend]
+    restart: unless-stopped
+
+  # Production migrations: docker compose -f docker-compose.yml run --rm migrate
+  migrate:
+    build: ../api
+    command: ["migrate"]
+    profiles: [tools]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  # Fake coach/students for a live demo (prints random passwords once):
+  #   docker compose run --rm -e Demo__Allow=true seed-demo
+  # Import the problem library first (admin: POST /api/admin/import/curated).
+  seed-demo:
+    build: ../api
+    command: ["seed-demo"]
+    profiles: [tools]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  backup:
+    image: *mssql-image
+    entrypoint: ["/bin/bash", "/scripts/nightly-backup.sh"]
+    environment:
+      SQLCMDPASSWORD: ${BACKUP_DB_PASSWORD}
+      BACKUP_HOUR_UTC: "0"
+      BACKUP_KEEP_DAYS: "14"
+    volumes:
+      - ./backup:/scripts:ro
+      - ./backups:/backups
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    networks: [backend]
+    restart: unless-stopped
+
+  # Roadmap graph. Only on the internal network: never published to the host or the internet.
+  # The app still works without it (it falls back to an in-memory roadmap), so nothing depends_on it.
+  # The Enterprise license comes from .env on the server (organization name + key), never from the repo.
+  memgraph:
+    image: memgraph/memgraph:latest   # pin an exact tag after the first successful deploy
+    environment:
+      MEMGRAPH_ORGANIZATION_NAME: ${MEMGRAPH_ORGANIZATION_NAME:-}
+      MEMGRAPH_ENTERPRISE_LICENSE: ${MEMGRAPH_ENTERPRISE_LICENSE:-}
+    volumes:
+      - memgraph-data:/var/lib/memgraph
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/7687"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [backend]
+    restart: unless-stopped
+
+  web:
+    build: ../web
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [frontend]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${BIND_ADDR:-0.0.0.0}:${HTTP_PORT:-8080}:80"
+      - "${BIND_ADDR:-0.0.0.0}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [frontend]
+    restart: unless-stopped
+
+networks:
+  frontend:
+  backend:
+    internal: true   # SQL Server is never reachable from outside Docker
+
+volumes:
+  mssql-data:
+  memgraph-data:
+  caddy-data:
+  api-keys:

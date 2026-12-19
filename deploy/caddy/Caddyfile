@@ -1,0 +1,29 @@
+{$SITE_ADDRESS} {
+	encode gzip
+
+	# Sent on every response. HSTS is ignored over plain http, so it is safe to leave on locally.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		-Server
+	}
+
+	@api path /api/* /hubs/* /health/* /swagger /swagger/*
+	handle @api {
+		# The API sets its own (strict) CSP and cache headers.
+		reverse_proxy api:8080
+	}
+
+	handle {
+		header {
+			# The SPA: same-origin scripts only, no inline script, no framing. Styles need 'unsafe-inline'
+			# because React/Recharts set style attributes; connect-src allows the SignalR websocket.
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' wss: ws:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			X-Frame-Options "DENY"
+			Cross-Origin-Opener-Policy "same-origin"
+		}
+		reverse_proxy web:80
+	}
+}

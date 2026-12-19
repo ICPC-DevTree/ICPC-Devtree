@@ -1,0 +1,17 @@
+[
+  {"source": "ICPC World Finals", "externalId": "wf2019-azulejos", "title": "Azulejos", "year": 2019, "statementUrl": "https://open.kattis.com/problems/azulejos", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-beautifulbridges", "title": "Beautiful Bridges", "year": 2019, "statementUrl": "https://open.kattis.com/problems/beautifulbridges", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-checks", "title": "Checks Post Facto", "year": 2019, "statementUrl": "https://open.kattis.com/problems/checks", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-circular", "title": "Circular DNA", "year": 2019, "statementUrl": "https://open.kattis.com/problems/circular", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-deadend", "title": "Dead-End Detector", "year": 2019, "statementUrl": "https://open.kattis.com/problems/deadend", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-directingrainfall", "title": "Directing Rainfall", "year": 2019, "statementUrl": "https://open.kattis.com/problems/directingrainfall", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-firstofhername", "title": "First of Her Name", "year": 2019, "statementUrl": "https://open.kattis.com/problems/firstofhername", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-hobsonstrains", "title": "Hobson's Trains", "year": 2019, "statementUrl": "https://open.kattis.com/problems/hobsonstrains", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-karel", "title": "Karel the Robot", "year": 2019, "statementUrl": "https://open.kattis.com/problems/karel", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-minigolf", "title": "Miniature Golf", "year": 2019, "statementUrl": "https://open.kattis.com/problems/minigolf", "tags": []},
+  {"source": "ICPC World Finals", "externalId": "wf2019-trafficblights", "title": "Traffic Blights", "year": 2019, "statementUrl": "https://open.kattis.com/problems/trafficblights", "tags": []},
+  {"source": "ECPC", "externalId": "ecpc2015", "title": "ECPC 2015 (full problem set)", "year": 2015, "statementUrl": "https://codeforces.com/gym/100814", "tags": []},
+  {"source": "ECPC", "externalId": "ecpc2016", "title": "ECPC 2016 (full problem set)", "year": 2016, "statementUrl": "https://codeforces.com/gym/101147", "tags": []},
+  {"source": "ECPC", "externalId": "ecpc2017", "title": "ECPC 2017 (full problem set)", "year": 2017, "statementUrl": "https://codeforces.com/gym/101840", "tags": []},
+  {"source": "ECPC", "externalId": "ecpc2018", "title": "ECPC 2018 (full problem set)", "year": 2018, "statementUrl": "https://codeforces.com/gym/101992", "tags": []}
+]
