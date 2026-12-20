@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DevTree.Application;
+using DevTree.Infrastructure.Limits;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,7 +9,7 @@ namespace DevTree.Infrastructure.Resources;
 
 // "Learn this topic" links from Google, through SerpApi. The quota is small (2,000 searches), so:
 // only the known topics can be searched, and every answer is kept for a week.
-public class SerpApiResources(HttpClient http, IMemoryCache cache, IConfiguration config) : ILearningResources
+public class SerpApiResources(HttpClient http, IMemoryCache cache, IConfiguration config, IUsageLimiter limiter, UsageRules rules) : ILearningResources
 {
     private static readonly TimeSpan Ttl = TimeSpan.FromDays(7);
 
@@ -18,6 +19,10 @@ public class SerpApiResources(HttpClient http, IMemoryCache cache, IConfiguratio
 
         var key = $"resources:{topic}";
         if (cache.TryGetValue(key, out IReadOnlyList<ResourceLink>? hit) && hit is not null) return hit;
+
+        // Even with the cache, a fixed daily ceiling (shared by all instances) keeps the paid quota safe.
+        if (!(await limiter.ConsumeAsync(rules.Get(Rule.ResourcesGlobalDay), "all", ct)).Allowed)
+            throw new ResourcesUnavailableException("The daily search budget is used up.");
 
         var query = Uri.EscapeDataString($"{topic} competitive programming tutorial");
         var apiKey = Uri.EscapeDataString(config["SerpApi:ApiKey"] ?? "");
@@ -65,6 +70,7 @@ public static class ResourcesRegistration
             {
                 http.BaseAddress = new Uri("https://serpapi.com/");
                 http.Timeout = TimeSpan.FromSeconds(10);
+                http.MaxResponseContentBufferSize = 2 * 1024 * 1024;
             })
             // The api key travels in the query string, so the request URL must never reach the logs.
             .RemoveAllLoggers();

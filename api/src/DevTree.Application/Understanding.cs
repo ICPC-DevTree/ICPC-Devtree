@@ -17,6 +17,14 @@ public class LlmQuotaExceededException(int limit) : Exception($"The daily AI lim
     public int Limit { get; } = limit;
 }
 
+// The site-wide daily AI budget is used up (it protects the credits, not one user).
+public class LlmBudgetExceededException() : Exception("The site-wide daily AI limit was reached.");
+// A model call is already running for this user (Global=false) or the site is at its parallel-call limit (Global=true).
+public class LlmBusyException(bool global) : Exception(global ? "The AI assistant is busy." : "A previous AI request is still running.")
+{
+    public bool Global { get; } = global;
+}
+
 public interface ILlmProvider
 {
     string Name { get; }
@@ -55,8 +63,12 @@ public static partial class UnderstandingParser
 {
     private const int MaxFormat = 2000, MaxItem = 500, MaxHint = 1500, MaxItems = 12;
 
+    // No answer we asked for is anywhere near this long; a reply this big is a runaway model, not something to parse.
+    public const int MaxReplyChars = 200_000;
+
     public static Understanding Parse(string raw)
     {
+        if (raw.Length > MaxReplyChars) throw new FormatException("The reply is far longer than expected.");
         // Reasoning models put their thinking in <think> tags (which may contain braces); drop it first.
         raw = Regex.Replace(raw, "<think>.*?</think>", "", RegexOptions.Singleline | RegexOptions.IgnoreCase);
         // A reply cut off while still thinking has an opening tag and no end: nothing usable follows it.

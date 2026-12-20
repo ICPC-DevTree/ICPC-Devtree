@@ -140,11 +140,14 @@ public static class GraphRegistration
         // Memgraph is optional: without MEMGRAPH_URI the roadmap is computed in memory.
         if (config["Memgraph:Uri"] is { Length: > 0 } uri)
         {
+            // Never connect anonymously: the database holds student progress, so it must run with authentication.
             var user = config["Memgraph:User"];
-            var password = config["Memgraph:Password"] ?? "";
+            var password = config["Memgraph:Password"];
+            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password))
+                throw new InvalidOperationException("Memgraph:Uri is set, so Memgraph:User and Memgraph:Password are required (the graph database must not be used without authentication). Leave Memgraph:Uri empty to compute the roadmap in memory.");
             services.AddSingleton<IDriver>(_ => GraphDatabase.Driver(
                 uri,
-                string.IsNullOrEmpty(user) ? AuthTokens.None : AuthTokens.Basic(user, password),
+                AuthTokens.Basic(user, password),
                 o => o.WithConnectionTimeout(TimeSpan.FromSeconds(2)).WithMaxTransactionRetryTime(TimeSpan.FromSeconds(3))));
             services.AddSingleton<ITopicGraph, MemgraphTopicGraph>();
         }

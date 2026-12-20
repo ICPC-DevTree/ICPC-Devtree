@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using DevTree.Infrastructure.Arena;
 using DevTree.Infrastructure.Caching;
 using DevTree.Infrastructure.Graph;
+using DevTree.Infrastructure.Limits;
 using DevTree.Infrastructure.Resources;
 using DevTree.Infrastructure.Import;
 using DevTree.Infrastructure.Persistence;
@@ -11,6 +12,7 @@ using DevTree.Infrastructure.Sync;
 using DevTree.Infrastructure.Teams;
 using DevTree.Infrastructure.Telegram;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -18,12 +20,19 @@ namespace DevTree.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration config)
+    // production = any environment except Development: the database connection must then verify the server certificate.
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration config, bool production = false)
     {
-        services.AddDbContext<DevTreeDbContext>(o => o.UseDevTreeSqlServer(Require(config, "Default")));
+        services.AddDbContext<DevTreeDbContext>(o => o.UseDevTreeSqlServer(Require(config, "Default"), production));
         services.AddScoped<IStatsService, StatsService>();
         services.AddScoped<IProblemStore, EfProblemStore>();
-        services.AddSingleton<ProblemLibraryCache>();
+        services.AddDevTreeLimits();
+        // The library has its own caches of fixed size (browsing pages, and a smaller one for free-text searches),
+        // so nothing a visitor types can crowd out other parts of the app that use the shared memory cache.
+        services.AddSingleton(sp => new ProblemLibraryCache(
+            new MemoryCache(new MemoryCacheOptions { SizeLimit = 1500 }),
+            sp.GetRequiredService<TimeProvider>(),
+            new MemoryCache(new MemoryCacheOptions { SizeLimit = 400 })));
         services.AddHttpClient<ICodeforcesClient, CodeforcesClient>(http =>
         {
             http.BaseAddress = new Uri("https://codeforces.com/api/");
@@ -48,6 +57,7 @@ public static class DependencyInjection
         services.AddDevTreeGraph(config);
         services.AddDevTreeResources(config);
         services.AddScoped<ITeamStore, EfTeamStore>();
+        services.AddScoped<ITeamInviteStore, EfTeamInviteStore>();
         services.AddScoped<ITeamManagementStore, EfTeamManagementStore>();
         services.AddScoped<TeamManagementService>();
         services.AddDevTreeTeams(config);
@@ -60,16 +70,30 @@ public static class DependencyInjection
             http.Timeout = TimeSpan.FromSeconds(15);
             http.MaxResponseContentBufferSize = 3 * 1024 * 1024;
         })
-        // Redirects are checked by hand (same host only).
-        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        // Redirects are checked by hand (same host only). Requests to codeforces.com share the application-wide
+        // "one request every two seconds" throttle with the Codeforces API clients.
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+        .AddHttpMessageHandler(() => new CodeforcesThrottle("codeforces.com"));
         services.AddSingleton<StatementFetcher>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddDevTreeTelegram(config);
         return services;
     }
 
-    public static DbContextOptionsBuilder UseDevTreeSqlServer(this DbContextOptionsBuilder o, string connectionString) =>
-        o.UseSqlServer(connectionString, sql => { sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(3), null); sql.CommandTimeout(20); });
+    public static DbContextOptionsBuilder UseDevTreeSqlServer(this DbContextOptionsBuilder o, string connectionString, bool production = false) =>
+        o.UseSqlServer(production ? HardenConnectionString(connectionString) : connectionString, sql => { sql.EnableRetryOnFailure(3, TimeSpan.FromSeconds(3), null); sql.CommandTimeout(20); });
+
+    // Outside Development the link to SQL Server is always encrypted and the server certificate is always checked,
+    // whatever the configured string says (a leftover TrustServerCertificate=True is switched off, not obeyed).
+    public static string HardenConnectionString(string connectionString)
+    {
+        var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString)
+        {
+            Encrypt = Microsoft.Data.SqlClient.SqlConnectionEncryptOption.Mandatory,
+            TrustServerCertificate = false,
+        };
+        return builder.ConnectionString;
+    }
 
     public static string Require(IConfiguration config, string name)
     {

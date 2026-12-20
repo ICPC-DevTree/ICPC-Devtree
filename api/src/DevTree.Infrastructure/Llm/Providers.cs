@@ -5,6 +5,15 @@ using Microsoft.Extensions.Configuration;
 
 namespace DevTree.Infrastructure.Llm;
 
+// Limits that apply to every provider: how long one call may take and how much the model may write back.
+public static class LlmSettings
+{
+    public static TimeSpan CallTimeout(IConfiguration config) => TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Llm:TimeoutSeconds", 60.0), 5, 300));
+    public static TimeSpan TotalTimeout(IConfiguration config) => TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Llm:TotalTimeoutSeconds", 100.0), 10, 600));
+    public static int MaxOutputTokens(IConfiguration config) => Math.Clamp(config.GetValue("Llm:MaxOutputTokens", 6000), 256, 16_000);
+    public const int MaxResponseBytes = 1024 * 1024;
+}
+
 // Both providers are called with plain prompts; the reply is validated by UnderstandingParser,
 // so nothing depends on provider-specific JSON-mode options.
 public class GeminiProvider(HttpClient http, IConfiguration config) : ILlmProvider
@@ -18,7 +27,7 @@ public class GeminiProvider(HttpClient http, IConfiguration config) : ILlmProvid
         {
             systemInstruction = new { parts = new[] { new { text = system } } },
             contents = new[] { new { role = "user", parts = new[] { new { text = user } } } },
-            generationConfig = new { temperature = 0.2, maxOutputTokens = 8192, responseMimeType = "application/json", thinkingConfig = new { thinkingBudget = 0 } },
+            generationConfig = new { temperature = 0.2, maxOutputTokens = LlmSettings.MaxOutputTokens(config), responseMimeType = "application/json", thinkingConfig = new { thinkingBudget = 0 } },
         };
         var doc = await Post.SendAsync(http, $"v1beta/models/{model}:generateContent", body, "Gemini", ct);
         using (doc)
@@ -50,6 +59,7 @@ public class GroqProvider(HttpClient http, IConfiguration config) : ILlmProvider
         {
             model = config["Groq:Model"] ?? "llama-3.3-70b-versatile",
             temperature = 0.2,
+            max_tokens = LlmSettings.MaxOutputTokens(config),
             response_format = new { type = "json_object" },
             messages = new[] { new { role = "system", content = system }, new { role = "user", content = user } },
         };
@@ -80,7 +90,7 @@ public class OpenAiCompatibleProvider(HttpClient http, IConfiguration config) : 
         {
             model = config["Abliterator:Model"] ?? "deepseek-v4.1-flash-abliterated",
             temperature = 0.2,
-            max_tokens = 8000,
+            max_tokens = LlmSettings.MaxOutputTokens(config),
             messages = new[] { new { role = "system", content = system }, new { role = "user", content = user } },
         };
         var doc = await Post.SendAsync(http, "chat/completions", body, "Abliterator", ct);

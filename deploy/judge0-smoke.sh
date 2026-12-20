@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs INSIDE the judge0-server container: submits print(42) and prints the verdict.
-# Copied to the Judge0 server and run by setup-judge0.sh.
+# Copied and started by setup-everything.ps1 / diagnose.ps1.
 T="$AUTHN_TOKEN"
 H='Content-Type: application/json'
 ID=$(curl -s -X POST -H "X-Auth-Token: $T" -H "$H" "http://localhost:2358/submissions?base64_encoded=false&wait=false" -d '{"source_code":"print(42)","language_id":71}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')

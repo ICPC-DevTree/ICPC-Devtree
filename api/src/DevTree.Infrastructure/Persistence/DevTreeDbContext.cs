@@ -14,6 +14,7 @@ public class DevTreeDbContext(DbContextOptions<DevTreeDbContext> options) : Iden
     public DbSet<Team> Teams => Set<Team>();
     public DbSet<TeamMember> TeamMembers => Set<TeamMember>();
     public DbSet<VirtualCoach> VirtualCoaches => Set<VirtualCoach>();
+    public DbSet<TeamInvite> TeamInvites => Set<TeamInvite>();
     public DbSet<Contest> Contests => Set<Contest>();
     public DbSet<ContestProblem> ContestProblems => Set<ContestProblem>();
     public DbSet<ContestTestCase> ContestTestCases => Set<ContestTestCase>();
@@ -117,6 +118,15 @@ public class DevTreeDbContext(DbContextOptions<DevTreeDbContext> options) : Iden
             e.HasKey(x => new { x.TeamId, x.UserId });
             e.HasOne(x => x.Team).WithMany(x => x.Members).HasForeignKey(x => x.TeamId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.User).WithMany(x => x.Teams).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<TeamInvite>(e =>
+        {
+            e.Property(x => x.TokenHash).HasMaxLength(32).IsFixedLength();
+            e.Property(x => x.UsedAt).HasColumnType("datetime2(3)");
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.TeamId, x.ExpiresAt });
+            e.HasOne(x => x.Team).WithMany().HasForeignKey(x => x.TeamId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<Contest>(e =>

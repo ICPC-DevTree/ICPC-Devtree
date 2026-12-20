@@ -18,15 +18,16 @@ public class EfCoachStore(DevTreeDbContext db) : ICoachStore
         if (coachId is { } id) students = students.Where(u => u.CoachId == id);
         return await students.Select(u => new StudentRow(
             u.Id, u.DisplayName, u.CodeforcesHandle,
-            db.Submissions.Where(s => s.UserId == u.Id && s.ContestId == null && s.Verdict == Verdict.Accepted).Select(s => s.ProblemId).Distinct().Count(),
-            db.Submissions.Where(s => s.UserId == u.Id && s.ContestId == null).Max(s => (DateTime?)s.CreatedAt))).ToListAsync(ct);
+            // Hand-marked solves are a personal note, not a result: they never reach what a coach sees.
+            db.Submissions.Where(s => s.UserId == u.Id && s.ContestId == null && s.Language != EfSubmissionStore.ManualLanguage && s.Verdict == Verdict.Accepted).Select(s => s.ProblemId).Distinct().Count(),
+            db.Submissions.Where(s => s.UserId == u.Id && s.ContestId == null && s.Language != EfSubmissionStore.ManualLanguage).Max(s => (DateTime?)s.CreatedAt))).ToListAsync(ct);
     }
 
     public async Task<IReadOnlyList<SolvedRow>> GetSolvedSinceAsync(IReadOnlyCollection<Guid> studentIds, DateTime since, CancellationToken ct)
     {
         var ids = studentIds.ToList();
         return await db.Submissions.AsNoTracking()
-            .Where(s => s.Verdict == Verdict.Accepted && s.ContestId == null && ids.Contains(s.UserId))
+            .Where(s => s.Verdict == Verdict.Accepted && s.ContestId == null && s.Language != EfSubmissionStore.ManualLanguage && ids.Contains(s.UserId))
             .GroupBy(s => new { s.UserId, s.ProblemId, s.Problem.Title, s.Problem.Rating })
             .Where(g => g.Min(s => s.CreatedAt) >= since)
             .Select(g => new SolvedRow(g.Key.UserId, g.Key.ProblemId, g.Key.Title, g.Key.Rating, g.Min(s => s.CreatedAt)))

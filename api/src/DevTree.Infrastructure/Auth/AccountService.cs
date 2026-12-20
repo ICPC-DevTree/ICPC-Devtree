@@ -30,15 +30,34 @@ public class AccountService(UserManager<User> users, IConfiguration config)
         return user;
     }
 
+    // True for the operator-configured bootstrap admin address (Auth:AdminEmail).
+    public bool IsAdminEmail(string? email)
+    {
+        var admin = config["Auth:AdminEmail"];
+        return !string.IsNullOrWhiteSpace(admin) && !string.IsNullOrWhiteSpace(email)
+            && string.Equals(email.Trim(), admin.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Called once a confirmation link has proven the mailbox. For the admin address, any password that was
+    // set before that proof came from an unknown party (self-registration), so it is discarded and the
+    // security stamp rotated. The owner sets a password afterwards through the emailed reset link or a code.
+    public async Task OnEmailConfirmedAsync(User user)
+    {
+        if (IsAdminEmail(user.Email))
+        {
+            if (await users.HasPasswordAsync(user)) Check(await users.RemovePasswordAsync(user));
+            Check(await users.UpdateSecurityStampAsync(user));
+        }
+        await EnsureRolesAsync(user);
+    }
+
     public async Task EnsureRolesAsync(User user)
     {
         var roles = await users.GetRolesAsync(user);
         if (roles.Count == 0) Check(await users.AddToRoleAsync(user, Role.Student));
 
         // Bootstraps the first admin, only once the address is proven.
-        var admin = config["Auth:AdminEmail"];
-        if (user.EmailConfirmed && !roles.Contains(Role.Admin) && !string.IsNullOrWhiteSpace(admin)
-            && string.Equals(user.Email, admin.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (user.EmailConfirmed && !roles.Contains(Role.Admin) && IsAdminEmail(user.Email))
             Check(await users.AddToRoleAsync(user, Role.Admin));
     }
 

@@ -33,12 +33,12 @@ public class EfProblemStore(DevTreeDbContext db) : IProblemStore
 
     public async Task<FilterOptions> GetFilterOptionsAsync(CancellationToken ct) => new(
         await db.Problems.Where(p => p.Source != ProblemQueries.ArenaSource).Select(p => p.Source).Distinct().OrderBy(s => s).ToListAsync(ct),
-        await db.Problems.Where(p => p.Year != null).Select(p => p.Year!.Value).Distinct().OrderByDescending(y => y).ToListAsync(ct),
-        await db.Tags.Where(t => t.Problems.Any()).Select(t => t.Name).OrderBy(n => n).ToListAsync(ct));
+        await db.Problems.Where(p => p.Year != null && p.Source != ProblemQueries.ArenaSource).Select(p => p.Year!.Value).Distinct().OrderByDescending(y => y).ToListAsync(ct),
+        await db.Tags.Where(t => t.Problems.Any(p => p.Source != ProblemQueries.ArenaSource)).Select(t => t.Name).OrderBy(n => n).ToListAsync(ct));
 
     public async Task<IReadOnlyList<EditorialDto>> GetEditorialsAsync(int problemId, CancellationToken ct) =>
         await db.Editorials.AsNoTracking()
-            .Where(e => e.ProblemId == problemId)
+            .Where(e => e.ProblemId == problemId && e.Problem.Source != ProblemQueries.ArenaSource) // contest problems have no public editorial
             .OrderBy(e => e.CreatedAt)
             .Select(e => new EditorialDto(e.Id, e.Markdown, e.AuthorId, e.Author == null ? null : e.Author.DisplayName, e.CreatedAt))
             .ToListAsync(ct);

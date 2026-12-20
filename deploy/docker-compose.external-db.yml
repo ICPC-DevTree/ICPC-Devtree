@@ -1,9 +1,13 @@
 # Use a SQL Server you already have (address in DB_HOST, set in .env) instead of one inside Docker.
-# start.sh enables this file through COMPOSE_FILE in .env; nothing to run by hand.
+# start.bat enables this file through COMPOSE_FILE in .env; nothing to run by hand.
 # Needs Docker Compose 2.24 or newer (for !reset / !override).
+# The connection is encrypted and the server certificate is verified (no TrustServerCertificate). Your SQL Server must
+# present a certificate from a public CA for the name in DB_HOST, or you add your own CA: put its PEM file in a folder,
+# mount that folder into api, migrate and seed-demo at /certs/ca, and set SSL_CERT_DIR=/etc/ssl/certs:/certs/ca.
 services:
   # The local database, its init job, backups and the optional graph stay off (never started, never downloaded).
   mssql: { profiles: [local-db] }
+  mssql-certs: { profiles: [local-db] }
   backup-perms: { profiles: [local-db] }
   db-init: { profiles: [local-db] }
   backup: { profiles: [local-db] }
@@ -12,8 +16,8 @@ services:
   api:
     depends_on: !reset {}
     environment:
-      ConnectionStrings__Default: "Server=${DB_HOST:?set DB_HOST in .env};Database=DevTree;User Id=devtree_app;Password=${APP_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
-      ConnectionStrings__Migrator: "Server=${DB_HOST:?set DB_HOST in .env};Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      ConnectionStrings__Default: "Server=${DB_HOST:?set DB_HOST in .env};Database=DevTree;User Id=devtree_app;Password=${APP_DB_PASSWORD};Encrypt=True"
+      ConnectionStrings__Migrator: "Server=${DB_HOST:?set DB_HOST in .env};Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True"
       Memgraph__Uri: ""   # no graph container: the roadmap is computed in memory
 
   # These two tools must reach your SQL Server, so they leave the internal-only network.
@@ -21,10 +25,10 @@ services:
     depends_on: !reset {}
     networks: !override [frontend]
     environment:
-      ConnectionStrings__Migrator: "Server=${DB_HOST:?set DB_HOST in .env};Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      ConnectionStrings__Migrator: "Server=${DB_HOST:?set DB_HOST in .env};Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True"
 
   seed-demo:
     depends_on: !reset {}
     networks: !override [frontend]
     environment:
-      ConnectionStrings__Migrator: "Server=${DB_HOST:?set DB_HOST in .env};Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      ConnectionStrings__Migrator: "Server=${DB_HOST:?set DB_HOST in .env};Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True"

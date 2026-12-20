@@ -86,6 +86,7 @@ public static class SyncRegistration
     public static IServiceCollection AddDevTreeSync(this IServiceCollection services)
     {
         services.AddSingleton<SyncQueue>();
+        services.AddSingleton<HandleChallenges>();
         services.AddHostedService<SyncWorker>();
         return services;
     }

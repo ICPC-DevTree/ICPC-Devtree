@@ -36,7 +36,7 @@ public static class DemoSeeder
             {
                 UserName = email, NormalizedUserName = email.ToUpperInvariant(),
                 Email = email, NormalizedEmail = email.ToUpperInvariant(), EmailConfirmed = true,
-                DisplayName = name, CodeforcesHandle = handle, CoachId = coachId, CreatedAt = now.AddDays(-60),
+                DisplayName = name, CodeforcesHandle = handle, CodeforcesVerified = handle is not null, CoachId = coachId, CreatedAt = now.AddDays(-60),
                 SecurityStamp = Guid.NewGuid().ToString("N"), ConcurrencyStamp = Guid.NewGuid().ToString("N"),
             };
             u.PasswordHash = hasher.HashPassword(u, password);

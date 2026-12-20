@@ -1,6 +1,6 @@
 name: icpc-devtree
 
-x-mssql-image: &mssql-image ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}
+x-mssql-image: &mssql-image ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-CU23-ubuntu-22.04}
 
 services:
   mssql:
@@ -12,6 +12,9 @@ services:
     volumes:
       - mssql-data:/var/opt/mssql
       - ./backups:/backups
+      # TLS certificate signed by our private CA (made by mssql-certs); the API verifies it.
+      - ./mssql/mssql.conf:/var/opt/mssql/mssql.conf:ro
+      - mssql-certs:/certs:ro
     healthcheck:
       test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b -Q 'SELECT 1'"]
       interval: 10s
@@ -21,8 +24,17 @@ services:
     depends_on:
       backup-perms:
         condition: service_completed_successfully
+      mssql-certs:
+        condition: service_completed_successfully
     networks: [backend]
     restart: unless-stopped
+
+  # Creates the private CA and the SQL Server certificate (idempotent; renews before expiry).
+  mssql-certs:
+    build: ./mssql-certs
+    volumes:
+      - mssql-certs:/certs
+    network_mode: none
 
   # SQL Server runs as uid 10001 and must be able to write the backup folder.
   backup-perms:
@@ -52,10 +64,13 @@ services:
     build: ../api
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__Default: "Server=mssql;Database=DevTree;User Id=devtree_app;Password=${APP_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      SSL_CERT_DIR: /etc/ssl/certs:/certs/ca
+      ConnectionStrings__Default: "Server=mssql;Database=DevTree;User Id=devtree_app;Password=${APP_DB_PASSWORD};Encrypt=True"
       App__PublicUrl: ${PUBLIC_URL:-http://localhost:8080}
       Auth__AdminEmail: ${ADMIN_EMAIL:-}
+      # Forwarded headers are trusted ONLY from the reverse proxy (caddy, fixed address on the frontend network).
       ForwardedHeaders__Enabled: "true"
+      ForwardedHeaders__KnownProxies: ${CADDY_IP:-172.28.250.10}
       DataProtection__Path: /keys
       Smtp__Host: ${SMTP_HOST:-}
       Smtp__Port: ${SMTP_PORT:-587}
@@ -67,6 +82,8 @@ services:
       MojoAuth__ApiSecret: ${MOJOAUTH_API_SECRET:-}
       Llm__Provider: ${LLM_PROVIDER:-abliterator}
       Llm__DailyLimitPerUser: ${LLM_DAILY_LIMIT_PER_USER:-20}
+      Llm__DailyLimitGlobal: ${LLM_DAILY_LIMIT_GLOBAL:-500}
+      Llm__MaxConcurrent: ${LLM_MAX_CONCURRENT:-4}
       Abliterator__BaseUrl: ${ABLITERATOR_BASE_URL:-}
       Abliterator__ApiKey: ${ABLITERATOR_API_KEY:-}
       Abliterator__Model: ${ABLITERATOR_MODEL:-deepseek-v4.1-flash-abliterated}
@@ -85,6 +102,7 @@ services:
       Telegram__DailyHourUtc: ${TELEGRAM_DAILY_HOUR_UTC:-6}
     volumes:
       - api-keys:/keys
+      - mssql-certs:/certs:ro
     healthcheck:
       # The aspnet image has no curl; bash's /dev/tcp (run with bash explicitly: sh/dash has no /dev/tcp) is enough to ask /health/ready.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
@@ -98,15 +116,20 @@ services:
     
     networks: [backend, frontend]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   # Production migrations: docker compose -f docker-compose.yml run --rm migrate
   migrate:
     build: ../api
     command: ["migrate"]
     profiles: [tools]
+    volumes:
+      - mssql-certs:/certs:ro
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      SSL_CERT_DIR: /etc/ssl/certs:/certs/ca
+      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True"
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -119,9 +142,12 @@ services:
     build: ../api
     command: ["seed-demo"]
     profiles: [tools]
+    volumes:
+      - mssql-certs:/certs:ro
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      SSL_CERT_DIR: /etc/ssl/certs:/certs/ca
+      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True"
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -145,10 +171,14 @@ services:
 
   # Roadmap graph. Only on the internal network: never published to the host or the internet.
   # The app still works without it (it falls back to an in-memory roadmap), so nothing depends_on it.
+  # Authentication is always on: MEMGRAPH_USER/MEMGRAPH_PASSWORD create the account at startup (both must be set, or
+  # Memgraph would stay open to everyone). The API signs in with the same MEMGRAPH_APP_USER/MEMGRAPH_APP_PASSWORD.
   # The Enterprise license comes from .env on the server (organization name + key), never from the repo.
   memgraph:
-    image: memgraph/memgraph:latest   # pin an exact tag after the first successful deploy
+    image: ${MEMGRAPH_IMAGE:-memgraph/memgraph:3.15.0}
     environment:
+      MEMGRAPH_USER: ${MEMGRAPH_APP_USER:?set MEMGRAPH_APP_USER in .env}
+      MEMGRAPH_PASSWORD: ${MEMGRAPH_APP_PASSWORD:?set MEMGRAPH_APP_PASSWORD in .env}
       MEMGRAPH_ORGANIZATION_NAME: ${MEMGRAPH_ORGANIZATION_NAME:-}
       MEMGRAPH_ENTERPRISE_LICENSE: ${MEMGRAPH_ENTERPRISE_LICENSE:-}
     volumes:
@@ -160,6 +190,8 @@ services:
       retries: 5
     networks: [backend]
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   web:
     build: ../web
@@ -172,12 +204,12 @@ services:
     restart: unless-stopped
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.10.2-alpine
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
     ports:
-      - "${BIND_ADDR:-0.0.0.0}:${HTTP_PORT:-8080}:80"
-      - "${BIND_ADDR:-0.0.0.0}:${HTTPS_PORT:-8443}:443"
+      - "${BIND_ADDR:-127.0.0.1}:${HTTP_PORT:-8080}:80"
+      - "${BIND_ADDR:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -191,16 +223,26 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-    networks: [frontend]
+    # A fixed address: the API trusts X-Forwarded-* from this one container only (ForwardedHeaders__KnownProxies).
+    networks:
+      frontend:
+        ipv4_address: ${CADDY_IP:-172.28.250.10}
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
 
 networks:
   frontend:
+    ipam:
+      config:
+        - subnet: ${FRONTEND_SUBNET:-172.28.250.0/24}   # CADDY_IP must be inside this range; change both if it clashes with a network you use
   backend:
     internal: true   # SQL Server is never reachable from outside Docker
 
 volumes:
   mssql-data:
+  mssql-certs:
   memgraph-data:
   caddy-data:
   api-keys:

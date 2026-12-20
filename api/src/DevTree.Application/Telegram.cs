@@ -148,7 +148,8 @@ public class TelegramBot(
     private async Task Solution(LinkInfo link, CancellationToken ct)
     {
         if (await CurrentProblem(link, ct) is not { } p) return;
-        if (Locked(link, options.SolutionDelay) is { } wait)
+        // Whatever the settings say, the solution never opens before the hint does.
+        if (Locked(link, options.SolutionDelay < options.HintDelay ? options.HintDelay : options.SolutionDelay) is { } wait)
         {
             await Reply(link.ChatId, $"The solution unlocks in {wait} min. Try the /hint first.", ct);
             return;

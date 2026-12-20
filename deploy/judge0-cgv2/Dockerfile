@@ -6,7 +6,10 @@ RUN test "$TARGETARCH" = "amd64" || { echo "The bundled isolate build currently 
 	&& apt-get -o Acquire::Check-Valid-Until=false update \
 	&& apt-get install -y --no-install-recommends git libcap-dev libsystemd-dev pkg-config \
 	&& rm -rf /var/lib/apt/lists/*
+# v2.2.1 is pinned to its commit: a moved or re-created tag (or a tampered mirror) fails the build instead of shipping unreviewed code as setuid root.
+ARG ISOLATE_COMMIT=9c84554464d2aa9161a424e70af67f4210a12c45
 RUN git clone --depth 1 --branch v2.2.1 https://github.com/ioi/isolate.git /tmp/isolate \
+	&& test "$(git -C /tmp/isolate rev-parse HEAD)" = "$ISOLATE_COMMIT" \
 	&& make -C /tmp/isolate -j2 isolate isolate-cg-keeper CFLAGS_EXTRA=-DSYS_quotactl_fd=443 \
 	&& install -D -m 4755 /tmp/isolate/isolate /usr/local/bin/isolate \
 	&& install -D -m 0755 /tmp/isolate/isolate-cg-keeper /usr/local/sbin/isolate-cg-keeper

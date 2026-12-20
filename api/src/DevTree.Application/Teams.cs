@@ -20,10 +20,21 @@ public class TeamException(string code, string message) : Exception(message)
     public string Code => code;
 }
 
-public interface IInviteTokens
+// A usable invite: not expired, not used, and still backed by someone allowed to invite to that team.
+public record TeamInviteInfo(int TeamId, Guid? TeamCoachId);
+// What the join check needs to know about the signed-in user.
+public record InviteeInfo(bool IsStudent, Guid? CoachId, bool IsLockedOut);
+
+// Invites live in the database: random 256-bit tokens (only a hash is stored), one use each, with a hard expiry.
+public interface ITeamInviteStore
 {
-    string Create(int teamId, TimeSpan lifetime);
-    int? Read(string token); // null if forged, damaged or expired
+    // Returns the raw token. It is shown once and cannot be recovered later.
+    Task<string> CreateAsync(int teamId, Guid issuerId, TimeSpan lifetime, CancellationToken ct);
+    // null for anything that is malformed, unknown, expired, already used or whose issuer lost the right to invite.
+    Task<TeamInviteInfo?> FindUsableAsync(string token, CancellationToken ct);
+    Task<InviteeInfo?> GetInviteeAsync(Guid userId, CancellationToken ct);
+    // Marks the invite as used and adds the member in one transaction. false when the invite was taken in the meantime.
+    Task<bool> RedeemAsync(string token, Guid userId, CancellationToken ct);
 }
 
 public interface ITeamStore
@@ -35,8 +46,8 @@ public interface ITeamStore
     Task RemoveMemberAsync(int teamId, Guid userId, CancellationToken ct);
     Task DeleteAsync(int teamId, CancellationToken ct);
 
-    // Users with a linked handle who are not in any team.
-    Task<IReadOnlyList<MemberRef>> GetFreeCandidatesAsync(int take, CancellationToken ct);
+    // Verified students who are in no team and share the asking user's coach.
+    Task<IReadOnlyList<MemberRef>> GetFreeCandidatesAsync(Guid forUserId, int take, CancellationToken ct);
 
     // Distinct solved problems per topic, per user.
     Task<IReadOnlyDictionary<Guid, IReadOnlyDictionary<string, int>>> GetStrengthsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct);
@@ -95,7 +106,7 @@ public static class TeamLogic
     }
 }
 
-public partial class TeamService(ITeamStore store, IInviteTokens tokens, TeamOptions options)
+public partial class TeamService(ITeamStore store, ITeamInviteStore invites, TeamOptions options)
 {
     // Joins and leaves are serialized so a team can never go over the size limit (single server).
     private static readonly SemaphoreSlim Gate = new(1, 1);
@@ -127,7 +138,7 @@ public partial class TeamService(ITeamStore store, IInviteTokens tokens, TeamOpt
     {
         var team = await store.GetByUserAsync(userId, ct) ?? throw NotInTeam();
         if (team.Members.Count >= TeamLogic.MaxSize) throw Full();
-        return tokens.Create(team.Id, options.InviteLifetime);
+        return await invites.CreateAsync(team.Id, userId, options.InviteLifetime, ct);
     }
 
     public async Task<InvitePreview> PreviewAsync(string token, CancellationToken ct)
@@ -141,10 +152,16 @@ public partial class TeamService(ITeamStore store, IInviteTokens tokens, TeamOpt
         await Gate.WaitAsync(ct);
         try
         {
-            var team = await FindInvitedAsync(token, ct);
+            var (team, invite) = await FindInvitedWithInfoAsync(token, ct);
+            // Only a real, active student account may join, and a student of one coach cannot join another coach's team.
+            var who = await invites.GetInviteeAsync(userId, ct);
+            if (who is not { IsStudent: true, IsLockedOut: false }
+                || (invite.TeamCoachId is { } coach && who.CoachId is { } mine && mine != coach))
+                throw new TeamException("NotAllowed", "This account cannot join that team.");
             if (await store.GetByUserAsync(userId, ct) is not null) throw new TeamException("AlreadyInTeam", "You are already in a team. Leave it first.");
             if (team.Members.Count >= TeamLogic.MaxSize) throw Full();
-            await store.AddMemberAsync(team.Id, userId, ct);
+            // Consumes the invite and adds the member together: a second use of the same link fails here.
+            if (!await invites.RedeemAsync(token, userId, ct)) throw InvalidInvite();
         }
         finally { Gate.Release(); }
     }
@@ -179,15 +196,20 @@ public partial class TeamService(ITeamStore store, IInviteTokens tokens, TeamOpt
     {
         var team = await store.GetByUserAsync(userId, ct) ?? throw NotInTeam();
         if (team.Members.Count >= TeamLogic.MaxSize) return [];
-        var candidates = await store.GetFreeCandidatesAsync(200, ct);
+        var candidates = await store.GetFreeCandidatesAsync(userId, 200, ct);
         var ids = team.Members.Concat(candidates).Select(m => m.UserId).Distinct().ToList();
         return TeamLogic.Suggest(team.Members, await store.GetStrengthsAsync(ids, ct), candidates);
     }
 
-    private async Task<TeamRecord> FindInvitedAsync(string token, CancellationToken ct) =>
-        tokens.Read(token) is { } id && await store.GetAsync(id, ct) is { } team
-            ? team
-            : throw new TeamException("InvalidInvite", "This invite link is invalid or has expired.");
+    private async Task<TeamRecord> FindInvitedAsync(string token, CancellationToken ct) => (await FindInvitedWithInfoAsync(token, ct)).Team;
+
+    private async Task<(TeamRecord Team, TeamInviteInfo Invite)> FindInvitedWithInfoAsync(string token, CancellationToken ct) =>
+        await invites.FindUsableAsync(token, ct) is { } info && await store.GetAsync(info.TeamId, ct) is { } team
+            ? (team, info)
+            : throw InvalidInvite();
+
+    // One message for every failure (unknown, damaged, expired, used) so a link cannot be probed.
+    private static TeamException InvalidInvite() => new("InvalidInvite", "This invite link is invalid, expired or already used.");
 
     private static TeamException NotInTeam() => new("NotInTeam", "You are not in a team.");
     private static TeamException Full() => new("TeamFull", $"A team can have at most {TeamLogic.MaxSize} members.");

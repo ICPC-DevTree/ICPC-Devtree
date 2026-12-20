@@ -20,7 +20,7 @@ public class EfTeamStore(DevTreeDbContext db) : ITeamStore
         var members = await db.TeamMembers.AsNoTracking()
             .Where(m => m.TeamId == teamId)
             .OrderBy(m => m.JoinedAt).ThenBy(m => m.UserId)
-            .Select(m => new MemberRef(m.UserId, m.User.DisplayName, m.User.CodeforcesHandle))
+            .Select(m => new MemberRef(m.UserId, m.User.DisplayName, m.User.CodeforcesVerified ? m.User.CodeforcesHandle : null))
             .ToListAsync(ct);
         return new TeamRecord(team.Id, team.Name, members);
     }
@@ -46,20 +46,28 @@ public class EfTeamStore(DevTreeDbContext db) : ITeamStore
     public Task DeleteAsync(int teamId, CancellationToken ct) =>
         db.Teams.Where(t => t.Id == teamId).ExecuteDeleteAsync(ct);
 
-    public async Task<IReadOnlyList<MemberRef>> GetFreeCandidatesAsync(int take, CancellationToken ct) =>
-        await db.Users.AsNoTracking()
-            .Where(u => u.CodeforcesHandle != null && !db.TeamMembers.Any(m => m.UserId == u.Id))
+    // Only students who proved their handle, who are in no team, and who follow the same coach as the person asking
+    // (or, like them, follow none). Names and handles of other groups are never offered.
+    public async Task<IReadOnlyList<MemberRef>> GetFreeCandidatesAsync(Guid forUserId, int take, CancellationToken ct)
+    {
+        var coachId = await db.Users.AsNoTracking().Where(u => u.Id == forUserId).Select(u => u.CoachId).FirstOrDefaultAsync(ct);
+        return await db.Users.AsNoTracking()
+            .Where(u => u.Id != forUserId && u.CodeforcesVerified && u.CodeforcesHandle != null && u.CoachId == coachId
+                && (from ur in db.UserRoles join r in db.Roles on ur.RoleId equals r.Id where r.Name == Role.Student && ur.UserId == u.Id select ur.UserId).Any()
+                && !db.TeamMembers.Any(m => m.UserId == u.Id))
             .OrderBy(u => u.DisplayName)
             .Take(take)
             .Select(u => new MemberRef(u.Id, u.DisplayName, u.CodeforcesHandle))
             .ToListAsync(ct);
+    }
 
     public async Task<IReadOnlyDictionary<Guid, IReadOnlyDictionary<string, int>>> GetStrengthsAsync(
         IReadOnlyCollection<Guid> userIds, CancellationToken ct)
     {
         var ids = userIds.ToList();
         var rows = await db.Submissions.AsNoTracking()
-            .Where(s => ids.Contains(s.UserId) && s.Verdict == Verdict.Accepted)
+            // Real solves only: hand-marked solves and contest runs never count towards what a team looks like.
+            .Where(s => ids.Contains(s.UserId) && s.Verdict == Verdict.Accepted && s.ContestId == null && s.Language != EfSubmissionStore.ManualLanguage)
             .SelectMany(s => s.Problem.Tags.Select(t => new { s.UserId, s.ProblemId, Tag = t.Name }))
             .Distinct()
             .ToListAsync(ct);

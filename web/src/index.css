@@ -1,0 +1,142 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* ICPC-DevTree design system (from the approved PDF reference).
+   The palette below replaces Tailwind's slate/cyan scale for the whole app, so every existing
+   `bg-slate-900`, `border-slate-800`, `text-slate-400` ... picks up the new look without touching logic.
+   The Contest Arena is wrapped in `.legacy-ui` (see Layout) which restores the original values. */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --color-slate-50: #f4f7fd;
+  --color-slate-100: #eaeffa;
+  --color-slate-200: #dfe5f4;
+  --color-slate-300: #b3bedb;
+  --color-slate-400: #8a96b8;
+  --color-slate-500: #667294;
+  --color-slate-600: #3a4670;
+  --color-slate-700: #232d4f;
+  --color-slate-800: #151d38;
+  --color-slate-900: #080d1b;
+  --color-slate-950: #04060f;
+
+  --color-cyan-300: #7be4f5;
+  --color-cyan-400: #4fd8ee;
+  --color-cyan-500: #22d3ee;
+
+  --color-violet-500: #8b5cf6;
+
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+}
+
+:root {
+  --ring: #22d3ee;
+  --grad: linear-gradient(90deg, #22d3ee 0%, #8b5cf6 100%);
+}
+
+body {
+  @apply bg-slate-950 text-slate-200 antialiased;
+  font-family: var(--font-sans);
+}
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.01em; }
+::selection { background: rgb(34 211 238 / 0.3); }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+select, input, textarea, button { font-family: inherit; }
+select { color-scheme: dark; }
+input[type='range'], input[type='checkbox'] { accent-color: #22d3ee; }
+.legacy-ui input[type='range'], .legacy-ui input[type='checkbox'] { accent-color: auto; }
+
+/* The Contest Arena keeps its original look: original palette, radii and fonts. */
+.legacy-ui {
+  --color-slate-50: #f8fafc; --color-slate-100: #f1f5f9; --color-slate-200: #e2e8f0; --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8; --color-slate-500: #64748b; --color-slate-600: #475569; --color-slate-700: #334155;
+  --color-slate-800: #1e293b; --color-slate-900: #0f172a; --color-slate-950: #020617;
+  --color-cyan-300: #67e8f9; --color-cyan-400: #22d3ee; --color-cyan-500: #06b6d4;
+  --color-violet-500: #8b5cf6;
+  --radius-md: 0.375rem; --radius-lg: 0.5rem; --radius-xl: 0.75rem;
+  --ring: #22d3ee;
+  background: #020617;
+  font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+}
+.legacy-ui h1, .legacy-ui h2, .legacy-ui h3 { font-family: inherit; letter-spacing: normal; }
+.legacy-ui .font-mono, .legacy-ui code, .legacy-ui pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* ---- Shared building blocks ---- */
+@layer components {
+  .page-title { font-family: var(--font-display); font-size: 2rem; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; color: var(--color-slate-100); }
+  .page-sub { margin-top: 0.25rem; font-size: 0.875rem; color: var(--color-slate-400); }
+  .card { border-radius: 1rem; border: 1px solid var(--color-slate-800); background: var(--color-slate-900); padding: 1.1rem 1.25rem; }
+  .card-title { font-family: var(--font-display); font-weight: 600; color: var(--color-slate-100); }
+  .eyebrow { font-size: 0.7rem; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-slate-400); }
+  .stat { border-radius: 1rem; border: 1px solid var(--color-slate-800); background: var(--color-slate-900); padding: 1rem 1.25rem; }
+  .stat-value { margin-top: 0.25rem; font-family: var(--font-display); font-size: 2rem; line-height: 1.1; font-weight: 700; color: var(--color-slate-100); }
+  .chip { display: inline-flex; align-items: center; border-radius: 9999px; border: 1px solid var(--color-slate-700); padding: 0.125rem 0.65rem; font-size: 0.75rem; color: var(--color-slate-300); }
+  .chip-accent { border-color: rgb(34 211 238 / 0.45); color: var(--color-cyan-300); }
+  .chip-ok { border-color: rgb(52 211 153 / 0.45); color: #6ee7b7; }
+  .chip-warn { border-color: rgb(251 191 36 / 0.5); color: #fcd34d; }
+  .chip-bad { border-color: rgb(251 113 133 / 0.5); color: #fda4af; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; border-radius: 0.85rem; border: 1px solid var(--color-slate-700); background: #0d1326; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; color: var(--color-slate-100); transition: border-color .15s, background .15s, opacity .15s; }
+  .btn:hover:not(:disabled) { border-color: rgb(34 211 238 / 0.6); background: #111a33; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-primary { border-color: transparent; background: var(--grad); color: #04060f; }
+  .btn-primary:hover:not(:disabled) { border-color: transparent; background: var(--grad); filter: brightness(1.1); }
+  .btn-cyan { border-color: transparent; background: #22d3ee; color: #04060f; }
+  .btn-cyan:hover:not(:disabled) { border-color: transparent; background: #4fd8ee; }
+  .btn-sm { padding: 0.35rem 0.8rem; font-size: 0.8rem; }
+  .field { border-radius: 0.85rem; border: 1px solid var(--color-slate-700); background: var(--color-slate-950); padding: 0.6rem 0.9rem; font-size: 0.875rem; color: var(--color-slate-100); }
+  .field::placeholder { color: var(--color-slate-500); }
+  .field:focus { border-color: var(--color-cyan-400); outline: none; box-shadow: 0 0 0 3px rgb(34 211 238 / 0.15); }
+  .th { padding: 0.75rem 1rem; text-align: left; font-size: 0.7rem; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-slate-400); }
+  .link { color: var(--color-cyan-400); text-decoration: underline; text-underline-offset: 3px; }
+  .link:hover { color: var(--color-cyan-300); }
+}
+
+.markdown { @apply space-y-3 text-sm leading-relaxed break-words; }
+.markdown h1 { @apply text-xl font-semibold; }
+.markdown h2 { @apply text-lg font-semibold; }
+.markdown h3 { @apply font-semibold; }
+.markdown ul { @apply list-disc pl-5; }
+.markdown ol { @apply list-decimal pl-5; }
+.markdown a { @apply text-cyan-400 underline; }
+.markdown code { @apply rounded bg-slate-800 px-1 font-mono; }
+.markdown pre { @apply overflow-x-auto rounded-md bg-slate-950 p-3; }
+.markdown pre code { @apply bg-transparent p-0; }
+.markdown img { @apply max-w-full; }
+.markdown table { @apply block overflow-x-auto; }
+.markdown th, .markdown td { @apply border border-slate-700 px-2 py-1; }
+
+/* Problem statements fetched as HTML (Codeforces / Kattis) */
+.statement { @apply space-y-3 text-sm leading-relaxed break-words text-slate-200; }
+.statement .header { @apply mb-3 space-y-1 border-b border-slate-800 pb-3; }
+.statement .title { @apply text-xl font-semibold text-slate-50; }
+.statement .time-limit, .statement .memory-limit, .statement .input-file, .statement .output-file { @apply text-xs text-slate-400; }
+.statement .property-title { @apply font-medium text-slate-300; }
+.statement .section-title { @apply mt-4 mb-1 text-base font-semibold text-cyan-300; }
+.statement p { @apply my-2; }
+.statement ul { @apply list-disc pl-5; }
+.statement ol { @apply list-decimal pl-5; }
+.statement img { @apply my-2 inline-block max-w-full rounded bg-white/90 p-1; }
+.statement a { @apply text-cyan-400 underline; }
+.statement pre { @apply overflow-x-auto rounded-md bg-slate-950 p-3 font-mono text-sm text-slate-100; }
+.statement .sample-tests .input, .statement .sample-tests .output { @apply mb-2; }
+.statement .sample-tests .title { @apply mb-1 text-xs font-medium uppercase tracking-wide text-slate-400; }
+.statement table { @apply block overflow-x-auto; }
+.statement th, .statement td { @apply border border-slate-700 px-2 py-1 align-top; }
+.statement table.sample td { @apply w-1/2; }
+.statement .katex { font-size: 1.05em; }
+.statement .tex-span, .statement .tex-font-style-it { @apply italic; }
+.statement .tex-font-style-bf { @apply font-semibold; }
+
+/* "Accepted!" celebration in the Contest Arena */
+@keyframes confetti-fall {
+  0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(105vh) rotate(540deg); opacity: 0.8; }
+}
+.confetti { position: absolute; top: 0; font-size: 1.6rem; animation-name: confetti-fall; animation-timing-function: ease-in; animation-fill-mode: forwards; }
+@media (prefers-reduced-motion: reduce) { .confetti { animation: none; display: none; } }

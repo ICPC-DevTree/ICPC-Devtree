@@ -1,7 +1,13 @@
 # Loaded automatically by `docker compose up` for local development.
 # For production use: docker compose -f docker-compose.yml up -d
+# Development mode (Swagger, secret links in the log) is only ever published on this computer, whatever BIND_ADDR says.
 services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:${HTTP_PORT:-8080}:80"
+      - "127.0.0.1:${HTTPS_PORT:-8443}:443"
   api:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True;TrustServerCertificate=True"
+      SSL_CERT_DIR: /etc/ssl/certs:/certs/ca
+      ConnectionStrings__Migrator: "Server=mssql;Database=DevTree;User Id=devtree_migrator;Password=${MIGRATOR_DB_PASSWORD};Encrypt=True"

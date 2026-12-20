@@ -14,6 +14,8 @@ public class User : IdentityUser<Guid>
     public User() => Id = Guid.NewGuid();
     public string DisplayName { get; set; } = "";
     public string? CodeforcesHandle { get; set; }
+    // True only after the person proved they own the handle (a code placed on their Codeforces profile). Others see an unverified handle as absent.
+    public bool CodeforcesVerified { get; set; }
     // The coach who follows this student. A coach sees only students whose CoachId is theirs (admins see everyone).
     // Deliberately not a foreign key: SQL Server cannot do ON DELETE SET NULL on a self-reference.
     public Guid? CoachId { get; set; }
@@ -87,6 +89,20 @@ public class Team
     public int? VirtualCoachId { get; set; }
     public string? Institution { get; set; }
     public ICollection<TeamMember> Members { get; set; } = [];
+}
+
+// A one-time invitation to a team. Only a SHA-256 hash of the random token is stored, never the token itself.
+public class TeamInvite
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public byte[] TokenHash { get; set; } = [];
+    public int TeamId { get; set; }
+    public Team Team { get; set; } = null!;
+    public Guid CreatedById { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime ExpiresAt { get; set; }
+    public DateTime? UsedAt { get; set; }
+    public Guid? UsedById { get; set; }
 }
 
 // A coach who has no account on the site (ICPC "virtual coach"). Created and managed by admins.

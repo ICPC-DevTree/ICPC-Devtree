@@ -60,7 +60,18 @@ step 2 "Docker"
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
   command -v curl >/dev/null || $SUDO apt-get install -y curl
   [[ $mode == 1 ]] || echo "Installing Docker needs sudo (Linux only; on macOS/Windows install Docker Desktop and run again)."
-  curl -fsSL https://get.docker.com | $SUDO sh
+  # Docker's signed apt repository (Ubuntu/Debian) instead of piping a remote script into a root shell.
+  command -v apt-get >/dev/null || die "automatic Docker install supports Ubuntu/Debian only; install Docker Engine from https://docs.docker.com/engine/install/ and run this again"
+  DOCKER_OS=$(. /etc/os-release; echo "$ID"); DOCKER_CODENAME=$(. /etc/os-release; echo "$VERSION_CODENAME")
+  [[ $DOCKER_OS == ubuntu || $DOCKER_OS == debian ]] || die "automatic Docker install supports Ubuntu/Debian only; install Docker Engine from https://docs.docker.com/engine/install/ and run this again"
+  $SUDO apt-get update -y; $SUDO apt-get install -y ca-certificates curl gnupg
+  DOCKER_KEY=$(mktemp)
+  curl -fsSL --proto '=https' --tlsv1.2 "https://download.docker.com/linux/$DOCKER_OS/gpg" -o "$DOCKER_KEY"
+  gpg --show-keys --with-colons "$DOCKER_KEY" | awk -F: '$1=="fpr"{print $10}' | grep -qx 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 \
+    || { rm -f "$DOCKER_KEY"; die "the Docker repository key does not match the published fingerprint - aborting"; }
+  $SUDO install -m 0755 -d /etc/apt/keyrings; $SUDO install -m 0644 "$DOCKER_KEY" /etc/apt/keyrings/docker.asc; rm -f "$DOCKER_KEY"
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$DOCKER_OS $DOCKER_CODENAME stable" | $SUDO tee /etc/apt/sources.list.d/docker.list >/dev/null
+  $SUDO apt-get update -y; $SUDO apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 fi
 docker info >/dev/null 2>&1 || { [[ -n $SUDO ]] && DOCKER="$SUDO docker" || die "Docker is installed but not running"; }
 DC="docker compose"; [[ -n ${DOCKER:-} ]] && DC="$SUDO docker compose"
@@ -81,14 +92,17 @@ else echo "Skipped (local mode)."; fi
 step 4 "Writing deploy/.env (random passwords)"
 if [[ $KEEP == 0 ]]; then
   umask 077
-  if [[ $mode == 1 ]]; then SITE=$DOMAIN; URL="https://$DOMAIN"; HP=80; HSP=443; CF="COMPOSE_FILE=docker-compose.yml"
-  else SITE=":80"; URL="http://localhost:8080"; HP=8080; HSP=8443; CF=""; fi
+  if [[ $mode == 1 ]]; then SITE=$DOMAIN; URL="https://$DOMAIN"; HP=80; HSP=443; CF="COMPOSE_FILE=docker-compose.yml"; BIND=0.0.0.0
+  else SITE=":80"; URL="http://localhost:8080"; HP=8080; HSP=8443; CF=""; BIND=127.0.0.1; fi
   cat > "$ENV" <<ENVFILE
 $CF
 MSSQL_SA_PASSWORD=$(pw)
 APP_DB_PASSWORD=$(pw)
 MIGRATOR_DB_PASSWORD=$(pw)
 BACKUP_DB_PASSWORD=$(pw)
+BIND_ADDR=$BIND
+MEMGRAPH_APP_USER=devtree_app
+MEMGRAPH_APP_PASSWORD=$(openssl rand -hex 24)
 SITE_ADDRESS=$SITE
 HTTP_PORT=$HP
 HTTPS_PORT=$HSP
@@ -109,7 +123,14 @@ TELEGRAM_WEBHOOK_SECRET=$(openssl rand -hex 24)
 ENVFILE
   chmod 600 "$ENV"
   echo "Written (readable only by you). Never commit it - it is already git-ignored."
-else echo "Kept the existing file."; LOAD_DEMO=${LOAD_DEMO:-n}; fi
+else
+  echo "Kept the existing file."; LOAD_DEMO=${LOAD_DEMO:-n}
+  # Added only when missing: Memgraph always needs a login, and the site is published on loopback unless BIND_ADDR says otherwise.
+  [[ -z $(tail -c1 "$ENV") ]] || echo >> "$ENV"
+  grep -q '^MEMGRAPH_APP_USER=.' "$ENV" || { sed -i '/^MEMGRAPH_APP_USER=/d' "$ENV"; echo "MEMGRAPH_APP_USER=devtree_app" >> "$ENV"; }
+  grep -q '^MEMGRAPH_APP_PASSWORD=.' "$ENV" || { sed -i '/^MEMGRAPH_APP_PASSWORD=/d' "$ENV"; echo "MEMGRAPH_APP_PASSWORD=$(openssl rand -hex 24)" >> "$ENV"; }
+  grep -q '^BIND_ADDR=' "$ENV" || { grep -q '^COMPOSE_FILE=docker-compose.yml' "$ENV" && echo "BIND_ADDR=0.0.0.0" >> "$ENV" || echo "BIND_ADDR=127.0.0.1" >> "$ENV"; }
+fi
 
 # ---------- 5. Database migration files ----------
 step 5 "Database migration"

@@ -3,17 +3,33 @@
 #   1) ssh root@YOUR_VPS_IP
 #   2) bash setup-judge0.sh          (it may reboot the server once - just ssh in again and re-run the same command)
 #   Free home-lab mode (VirtualBox VM, no public IP):  TUNNEL=1 bash setup-judge0.sh   -> prints a free https://...trycloudflare.com address
+# Judge0 listens on 127.0.0.1 only (BIND_ADDR). Reach it from your PC through an SSH tunnel, the Cloudflare tunnel (TUNNEL=1),
+# or a private interface you choose yourself (BIND_ADDR=10.x.x.x). Never publish port 2358 to the internet: it executes code.
 set -euo pipefail
+umask 077
 [ "$(id -u)" = 0 ] || { echo "Run as root (sudo -i)"; exit 1; }
 [ "$(uname -m)" = x86_64 ] || { echo "This needs an x86_64 (AMD64) server, not ARM."; exit 1; }
 VER=1.13.1
+# sha256 of judge0-v1.13.1.zip and of the cloudflared .deb below; a mismatch aborts the install.
+JUDGE0_ZIP_SHA256=d83f002c98f2c3935fc4fec3abcb863191e7c863ffcd202401d03a8f7e1fa513
+CLOUDFLARED_VER=2025.2.1
+CLOUDFLARED_SHA256=a78ea7f368adb120273f10ea63e328524e3e541979facaa725bb783a1b7bc62c
+BIND_ADDR="${BIND_ADDR:-127.0.0.1}"
 BASE=/opt/judge0
 log() { echo -e "\n==> $*"; }
 
 log "1/5 Docker"
 apt-get update -y
 apt-get install -y ca-certificates curl unzip openssl
-command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+if ! command -v docker >/dev/null; then
+  # Docker's signed apt repository instead of piping a remote script into a root shell.
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+  apt-get update -y
+  apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+fi
 docker compose version >/dev/null 2>&1 || apt-get install -y docker-compose-plugin
 
 log "2/5 cgroup v1 (Judge0 needs it)"
@@ -32,7 +48,8 @@ fi
 log "3/5 Download Judge0 $VER"
 mkdir -p "$BASE"; cd "$BASE"
 if [ ! -d "judge0-v$VER" ]; then
-  curl -fsSL -o judge0.zip "https://github.com/judge0/judge0/releases/download/v$VER/judge0-v$VER.zip"
+  curl -fsSL --proto '=https' --tlsv1.2 -o judge0.zip "https://github.com/judge0/judge0/releases/download/v$VER/judge0-v$VER.zip"
+  echo "$JUDGE0_ZIP_SHA256  judge0.zip" | sha256sum -c - || { echo "Checksum of the Judge0 download does not match - aborting."; rm -f judge0.zip; exit 1; }
   unzip -q judge0.zip && rm judge0.zip
 fi
 cd "judge0-v$VER"
@@ -55,13 +72,25 @@ setconf ENABLE_COMPILER_OPTIONS false
 setconf ENABLE_COMMAND_LINE_ARGUMENTS false
 setconf ENABLE_SUBMISSION_DELETE false
 setconf MAX_QUEUE_SIZE 200
+setconf ENABLE_BATCHED_SUBMISSIONS false
+setconf ENABLE_CALLBACKS false
+setconf ENABLE_ADDITIONAL_FILES false
+setconf ALLOW_ENABLE_NETWORK false
+setconf ENABLE_NETWORK false
+setconf JUDGE0_TELEMETRY_ENABLE false
+setconf MAX_NUMBER_OF_RUNS 1
+chmod 600 judge0.conf   # holds the DB/Redis passwords and the API token
+
+# The stock compose file publishes 2358 on every interface. Bind it to BIND_ADDR (loopback by default) instead.
+sed -i -E "s|^([[:space:]]*-[[:space:]]*)\"?([0-9.]+:)?2358:2358\"?[[:space:]]*$|\1\"${BIND_ADDR}:2358:2358\"|" docker-compose.yml
+grep -q "\"${BIND_ADDR}:2358:2358\"" docker-compose.yml || { echo "Could not restrict port 2358 to ${BIND_ADDR} in docker-compose.yml - aborting rather than exposing Judge0."; exit 1; }
 
 log "5/5 Start"
 docker compose up -d db redis
 sleep 10
 docker compose up -d
 
-IP=$(curl -fsS https://ifconfig.me || echo YOUR_VPS_IP)
+IP=$(curl -fsS --max-time 10 https://ifconfig.me || echo YOUR_VPS_IP)
 echo "Waiting for Judge0 to answer..."
 for i in $(seq 1 40); do
   curl -fsS -H "X-Auth-Token: $TOKEN" "http://localhost:2358/system_info" >/dev/null 2>&1 && break
@@ -79,19 +108,27 @@ echo "$RES" | grep -q '"Accepted"' && echo "SANDBOX WORKS" || echo "SANDBOX TEST
 
 echo
 echo "================ COPY THESE TO YOUR WINDOWS PC ================"
-echo "  Judge0Url : http://$IP:2358"
+if [ "$BIND_ADDR" = "127.0.0.1" ]; then
+  echo "  Judge0 listens on the server's loopback only (not reachable from the internet)."
+  echo "  1) On your PC keep this open:   ssh -N -L 2358:127.0.0.1:2358 root@$IP"
+  echo "  2) Judge0Url : http://127.0.0.1:2358"
+else
+  echo "  Judge0Url : http://$BIND_ADDR:2358   (only use this over a private network / VPN; the token is sent unencrypted)"
+fi
 echo "  Token     : $TOKEN"
 echo "================================================================"
-echo "(the token is also saved in $BASE/.secrets)"
+echo "(the token is also saved in $BASE/.secrets, readable by root only)"
 
 if [ "${TUNNEL:-0}" = "1" ]; then
   log "Free public HTTPS address (Cloudflare quick tunnel)"
   command -v cloudflared >/dev/null 2>&1 || {
-    curl -fsSL -o /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
-    dpkg -i /tmp/cloudflared.deb
+    CF_DEB=$(mktemp --suffix=.deb)
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$CF_DEB" "https://github.com/cloudflare/cloudflared/releases/download/$CLOUDFLARED_VER/cloudflared-linux-amd64.deb"
+    echo "$CLOUDFLARED_SHA256  $CF_DEB" | sha256sum -c - || { echo "Checksum of the cloudflared download does not match - aborting."; rm -f "$CF_DEB"; exit 1; }
+    dpkg -i "$CF_DEB"; rm -f "$CF_DEB"
   }
   pkill cloudflared 2>/dev/null || true
-  nohup cloudflared tunnel --no-autoupdate --url http://localhost:2358 > /var/log/cloudflared.log 2>&1 &
+  nohup cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:2358" > /var/log/cloudflared.log 2>&1 &
   sleep 15
   TURL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /var/log/cloudflared.log | head -1 || true)
   echo
@@ -99,5 +136,5 @@ if [ "${TUNNEL:-0}" = "1" ]; then
   echo "  Judge0Url : ${TURL:-<not found - run: cat /var/log/cloudflared.log>}"
   echo "  Token     : $TOKEN"
   echo "======================================================="
-  echo "The address changes every time the tunnel restarts (VM reboot): run  TUNNEL=1 bash setup-judge0.sh  again, then update the new Judge0 address in your API settings."
+  echo "The address changes every time the tunnel restarts (VM reboot): run  TUNNEL=1 bash setup-judge0.sh  again and re-run enable-arena.ps1."
 fi

@@ -112,6 +112,9 @@ public class EfArenaStore(DevTreeDbContext db) : IArenaStore
     public Task<int> CountPendingAsync(Guid userId, CancellationToken ct) =>
         db.Submissions.CountAsync(s => s.UserId == userId && s.ContestId != null && s.Verdict == Verdict.Pending, ct);
 
+    public Task<int> CountAllPendingAsync(CancellationToken ct) =>
+        db.Submissions.CountAsync(s => s.ContestId != null && s.Verdict == Verdict.Pending, ct);
+
     public async Task<IReadOnlyList<MySubmission>> GetMineAsync(int contestId, Guid userId, CancellationToken ct) =>
         await db.Submissions.AsNoTracking().Where(s => s.ContestId == contestId && s.UserId == userId)
             .OrderByDescending(s => s.CreatedAt).Take(200)

@@ -28,6 +28,20 @@ public class CodeforcesClient(HttpClient http) : ICodeforcesClient
             .ToList();
     }
 
+    private sealed record CfUser(string Handle, string? FirstName, string? LastName, string? Organization, string? City);
+
+    public async Task<CodeforcesUser?> GetUserAsync(string handle, CancellationToken ct)
+    {
+        using var response = await http.GetAsync($"user.info?handles={Uri.EscapeDataString(handle)}", ct);
+        if (response.StatusCode == HttpStatusCode.BadRequest) return null;
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<Envelope<List<CfUser>>>(ct);
+        if (body is not { Status: "OK", Result: { Count: 1 } })
+            return null;
+        var u = body.Result[0];
+        return new CodeforcesUser(u.Handle, u.FirstName, u.LastName, u.Organization, u.City);
+    }
+
     private sealed record CfSubmission(
         long Id, long CreationTimeSeconds, CfProblem Problem, string? ProgrammingLanguage, string? Verdict, int? TimeConsumedMillis);
 

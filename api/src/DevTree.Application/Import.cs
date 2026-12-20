@@ -7,8 +7,14 @@ public record ImportedProblem(string Source, string ExternalId, string Title, in
 
 public record ImportResult(int Added, int Updated);
 
+// The public part of a Codeforces profile that can carry an ownership code.
+public record CodeforcesUser(string Handle, string? FirstName, string? LastName, string? Organization, string? City);
+
 public interface ICodeforcesClient
 {
+    // null when Codeforces does not know the handle. Used to check that someone owns the handle they claim.
+    Task<CodeforcesUser?> GetUserAsync(string handle, CancellationToken ct);
+
     Task<IReadOnlyList<ImportedProblem>> GetProblemsAsync(CancellationToken ct);
 
     // Newest first. Throws HandleNotFoundException for an unknown handle.

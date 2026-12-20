@@ -1,3 +1,6 @@
+# No trusted_proxies is configured on purpose: Caddy trusts no upstream, so it discards any X-Forwarded-* a client sends
+# and sets its own from the real connection. The API in turn trusts those headers from this container's fixed address only.
+# If Caddy is ever placed behind another proxy/CDN, list THAT proxy's ranges here (servers { trusted_proxies static ... }).
 {$SITE_ADDRESS} {
 	encode gzip
 
@@ -19,8 +22,9 @@
 	handle {
 		header {
 			# The SPA: same-origin scripts only, no inline script, no framing. Styles need 'unsafe-inline'
-			# because React/Recharts set style attributes; connect-src allows the SignalR websocket.
-			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' wss: ws:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			# because React/Recharts set style attributes. connect-src: this site and its own SignalR websocket only.
+			# img-src: this site plus the problem sites whose statements are shown (keep in step with StatementView.tsx).
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://codeforces.com https://*.codeforces.com https://kattis.com https://*.kattis.com; font-src 'self'; connect-src 'self' wss://{http.request.hostport} ws://{http.request.hostport}; object-src 'none'; frame-src 'none'; media-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 			X-Frame-Options "DENY"
 			Cross-Origin-Opener-Policy "same-origin"
 		}

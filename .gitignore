@@ -6,28 +6,19 @@ dist/
 deploy/backups/
 *.user
 *.tsbuildinfo
+local.settings.ps1
 .run/
 appsettings.Secrets.json
 api/src/DevTree.Api/wwwroot/
 publish/
 *.publishSettings
 
-# --- secrets: never commit (start.sh checks these) ---
+# --- secrets: never commit (start.sh / start.ps1 check these) ---
 .env.*
+!.env.example
 *.pem
 *.key
 *.pfx
 *.license
 *.p12
 secrets/
-
-# --- team rules: code only ---
-*.ps1
-*.bat
-*.cmd
-.env
-.env.*
-appsettings.Secrets*.json
-# docs: only the root README.md is tracked
-*.md
-!/README.md

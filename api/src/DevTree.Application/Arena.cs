@@ -3,7 +3,9 @@ using DevTree.Domain;
 
 namespace DevTree.Application;
 
-public record ArenaOptions(bool Enabled, int Workers, int MaxSourceBytes, TimeSpan Cooldown, int MaxPendingPerUser);
+// RunBacklogLimit: the editor's Run button pauses while this many contest submissions are waiting to be judged (judging goes first).
+public record ArenaOptions(bool Enabled, int Workers, int MaxSourceBytes, TimeSpan Cooldown, int MaxPendingPerUser, int MaxConcurrentRuns = 4,
+    int RunBacklogLimit = 20, int MaxStdinBytes = 100_000);
 
 public record ContestInfo(int Id, string Title, DateTime StartsAt, DateTime EndsAt, DateTime FreezesAt, Guid CreatedById);
 public record ContestProblemInfo(int ProblemId, string Label, string Title, int TimeLimitMs, int MemoryLimitKb);
@@ -34,6 +36,8 @@ public interface IArenaStore
     Task<IReadOnlyList<long>> ResetJudgeErrorsAsync(int contestId, CancellationToken ct);
     Task<int> CountRecentAsync(Guid userId, DateTime since, CancellationToken ct);
     Task<int> CountPendingAsync(Guid userId, CancellationToken ct);
+    // Contest submissions of everybody that wait for a verdict: how long the judging queue is.
+    Task<int> CountAllPendingAsync(CancellationToken ct);
     Task<IReadOnlyList<MySubmission>> GetMineAsync(int contestId, Guid userId, CancellationToken ct);
     Task<IReadOnlyList<ScoreSubmission>> GetScoringAsync(int contestId, CancellationToken ct);
     // A team competes as one entry; a student without a team competes alone.
@@ -102,7 +106,7 @@ public class SubmissionJudge(IArenaStore store, IJudge0Client judge, TimeSpan po
             if (verdict == Verdict.Accepted) continue;
             result = verdict;
             // Only compiler output is shown; program output and test data are never returned.
-            if (verdict == Verdict.CompileError && r.CompileOutput is { Length: > 0 } c) detail = c.Length > MaxDetail ? c[..MaxDetail] : c;
+            if (verdict == Verdict.CompileError) detail = Judge0Sanitizer.Clean(r.CompileOutput, MaxDetail);
             if (verdict == Verdict.Other) detail = "The judge had an internal error. A coach can rejudge.";
             break;
         }

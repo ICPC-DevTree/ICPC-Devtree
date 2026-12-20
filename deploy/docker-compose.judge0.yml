@@ -5,6 +5,8 @@
 # Isolation: Judge0, its Postgres and its Redis live ONLY on the "judge" network, which is `internal`:
 # containers on it have no route to the internet and cannot reach SQL Server or the web tier.
 # The API is the single bridge: it joins "judge" so it can submit code and read results.
+# No judge0 service publishes a host port (port 2358 exists only on the internal network), so Judge0 is not reachable
+# from the host's public interfaces. Do NOT add a `ports:` entry; to debug, use `docker compose exec judge0-server ...`.
 x-judge0-env: &judge0-env
   RAILS_ENV: production
   POSTGRES_HOST: judge0-db
@@ -18,16 +20,34 @@ x-judge0-env: &judge0-env
   AUTHN_HEADER: X-Auth-Token
   AUTHN_TOKEN: ${JUDGE0_AUTH_TOKEN:?set in .env}
   # Keep the attack surface small: no synchronous waits, no custom compiler flags or command-line
-  # arguments, no deleting submissions, and a bounded queue. Names follow judge0.conf of v1.13.x;
-  # compare with the judge0.conf of the version you pin before the contest.
+  # arguments, no deleting submissions, and a bounded queue. Names follow judge0.conf of v1.13.1.
+  # AUTHZ_TOKEN is deliberately left unset: Judge0 then refuses the privileged calls (list/delete submissions)
+  # for everybody, so stored tests and sources cannot be listed even with the AUTHN token.
   ENABLE_WAIT_RESULT: "false"
   ENABLE_COMPILER_OPTIONS: "false"
   ENABLE_COMMAND_LINE_ARGUMENTS: "false"
   ENABLE_SUBMISSION_DELETE: "false"
+  ENABLE_BATCHED_SUBMISSIONS: "false"
+  ENABLE_CALLBACKS: "false"          # no outbound HTTP from Judge0 to a caller-chosen URL
+  ENABLE_ADDITIONAL_FILES: "false"   # nothing can be unpacked into the sandbox besides the source
+  ALLOW_ENABLE_NETWORK: "false"      # a submission can never switch network access on
+  ENABLE_NETWORK: "false"
+  ALLOW_ENABLE_PER_PROCESS_AND_THREAD_TIME_LIMIT: "false"
+  ALLOW_ENABLE_PER_PROCESS_AND_THREAD_MEMORY_LIMIT: "false"
+  JUDGE0_TELEMETRY_ENABLE: "false"
   MAX_QUEUE_SIZE: "200"
-  MAX_CPU_TIME_LIMIT: "10"
-  MAX_WALL_TIME_LIMIT: "20"
-  MAX_MEMORY_LIMIT: "524288"
+  MAX_NUMBER_OF_RUNS: "1"
+  # Per-run ceilings. The API clamps its requests to the same numbers (Judge0__Max* below); keep them equal.
+  MAX_CPU_TIME_LIMIT: ${JUDGE0_MAX_CPU_SECONDS:-10}
+  MAX_WALL_TIME_LIMIT: ${JUDGE0_MAX_WALL_SECONDS:-20}
+  MAX_MEMORY_LIMIT: ${JUDGE0_MAX_MEMORY_KB:-524288}
+  MAX_MAX_FILE_SIZE: "2048"          # KB a program may write (stdout included); default ceiling was 4096
+  MAX_MAX_PROCESSES_AND_OR_THREADS: "120"
+  MAX_STACK_LIMIT: "128000"
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
 
 x-judge0-image: &judge0-image
   image: devtree/judge0-cgv2:1.13.1-isolate-2.2.1
@@ -43,6 +63,9 @@ services:
       Judge0__Headers__x-rapidapi-key: ${JUDGE0_RAPIDAPI_KEY:-}
       Judge0__Headers__x-rapidapi-host: ${JUDGE0_RAPIDAPI_HOST:-}
       Judge0__PollMs: ${JUDGE0_POLL_MS:-3000}
+      Judge0__MaxCpuSeconds: ${JUDGE0_MAX_CPU_SECONDS:-10}
+      Judge0__MaxWallSeconds: ${JUDGE0_MAX_WALL_SECONDS:-20}
+      Judge0__MaxMemoryKb: ${JUDGE0_MAX_MEMORY_KB:-524288}
     networks: [backend, frontend, judge]
 
   judge0-server:
@@ -52,6 +75,14 @@ services:
     depends_on: [judge0-db, judge0-redis]
     networks: [judge]
     restart: unless-stopped
+    expose: ["2358"]
+    # The server never executes submissions. The entrypoint needs sudo (setuid/setgid), so no-new-privileges cannot be
+    # used here, but every capability sudo and cron do not need is dropped.
+    cap_drop: [NET_RAW, MKNOD, SETFCAP, SETPCAP, NET_BIND_SERVICE, FSETID]
+    mem_limit: ${JUDGE0_SERVER_MEM:-2g}
+    pids_limit: 512
+    ulimits: { core: 0 }
+    logging: *logging
 
   # Workers execute untrusted code in isolate. The privileged host cgroup namespace lets isolate
   # delegate controllers inside this container without mounting the host cgroup tree.
@@ -60,13 +91,21 @@ services:
     command: ["./scripts/workers"]
     privileged: true
     cgroup: host
-    environment: *judge0-env
+    environment:
+      <<: *judge0-env
+      COUNT: ${JUDGE0_WORKER_COUNT:-4}   # concurrent sandboxes; each may use up to MAX_MEMORY_LIMIT
     depends_on: [judge0-db, judge0-redis]
     networks: [judge]
     restart: unless-stopped
+    # Container-level backstops behind isolate's own per-run cgroup limits: a sandbox that escapes isolate's
+    # limits still cannot take the whole host down.
+    mem_limit: ${JUDGE0_WORKERS_MEM:-4g}
+    pids_limit: ${JUDGE0_WORKERS_PIDS:-2048}
+    ulimits: { core: 0 }
+    logging: *logging
 
   judge0-db:
-    image: postgres:16-alpine
+    image: postgres:16.9-alpine
     environment:
       POSTGRES_DB: judge0
       POSTGRES_USER: judge0
@@ -75,14 +114,28 @@ services:
       - judge0-db:/var/lib/postgresql/data
     networks: [judge]
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]   # what the official entrypoint needs to chown the data dir and drop to postgres
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    logging: *logging
 
   judge0-redis:
-    image: redis:7-alpine
+    image: redis:7.4.5-alpine
     command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
     environment:
       REDIS_PASSWORD: ${JUDGE0_REDIS_PASSWORD:?set in .env}
     networks: [judge]
     restart: unless-stopped
+    user: redis          # the image would otherwise run this custom command as root
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    pids_limit: 128
+    logging: *logging
 
 networks:
   judge:

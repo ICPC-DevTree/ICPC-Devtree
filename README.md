@@ -46,26 +46,21 @@ api/src/DevTree.Api             controllers, auth, rate limiting, security heade
 api/tests/DevTree.Tests         xUnit tests
 web/                            React + TypeScript + Vite + Tailwind (Vitest, ESLint)
 deploy/                         docker-compose, Caddyfile, SQL init, backups, Memgraph notes
+scripts/                        add-migration.sh, restore-test.sh
 ```
 
 ## Run it
 
-Requirements: Git, .NET 8 SDK, Node 20+, Docker.
+Requirements: Linux, macOS or WSL (Windows). The installer installs Docker for you on Ubuntu/Debian.
 
 ```bash
-# 1. First time only: create the first EF migration and commit it
-./scripts/add-migration.sh InitialCreate
-
-# 2. Secrets: create deploy/.env with the variables used in deploy/docker-compose.yml (never commit .env)
-#    or let ./install.sh generate it with random passwords
-
-# 3. Start everything
-cd deploy && docker compose up --build
+bash install.sh          # on a server with a domain: sudo bash install.sh
 ```
 
-Open http://localhost:8080 (Swagger at `/swagger` in development, health at `/health/ready`).
+The installer asks a few questions (local or server, admin email, optional API keys), writes `deploy/.env` with random passwords, builds the images, runs the database migration and starts the site.
+
+Open http://localhost:8080 (local mode) or your domain (server mode). Health at `/health/ready`.
 Every sponsor service is optional: with no key set, the app starts and the core features work.
-Alternatively run `bash install.sh`, which asks a few questions and does every step.
 
 ## Test it
 
@@ -88,7 +83,7 @@ cd web && npm ci && npm run lint && npm test && npm run build
 
 ## Security
 
-Secrets live in `deploy/.env` on the server and in GitHub Actions Secrets only. Install the pre-commit secret scanner once per clone: `bash scripts/install-hooks.sh`.
+Secrets live in `deploy/.env` on the server only. It is git-ignored: never commit it.
 
 ## Out of plan
 

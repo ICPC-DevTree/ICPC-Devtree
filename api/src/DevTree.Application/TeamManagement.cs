@@ -44,7 +44,7 @@ public interface ITeamManagementStore
 
 // Who may do what, in one place. Admin: everything. Coach: only the teams registered under them.
 // A coach registers a team (it is assigned to them automatically) and fills it with their own students.
-public partial class TeamManagementService(ITeamManagementStore store, ITeamStore teamStore, IInviteTokens tokens, TeamOptions options)
+public partial class TeamManagementService(ITeamManagementStore store, ITeamStore teamStore, ITeamInviteStore invites, TeamOptions options)
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
@@ -123,7 +123,7 @@ public partial class TeamManagementService(ITeamManagementStore store, ITeamStor
     {
         await EnsureAccessAsync(who, teamId, ct);
         if (await store.CountMembersAsync(teamId, ct) >= TeamLogic.MaxSize) throw new TeamException("TeamFull", $"A team can have at most {TeamLogic.MaxSize} members.");
-        return tokens.Create(teamId, options.InviteLifetime);
+        return await invites.CreateAsync(teamId, who.Id, options.InviteLifetime, ct);
     }
 
     public Task<IReadOnlyList<FreeStudent>> FreeStudentsAsync(Actor who, string? search, CancellationToken ct) =>
